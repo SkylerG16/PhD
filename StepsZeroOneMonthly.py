@@ -16,6 +16,10 @@ from CustomFunctions1 import *
 # IMPORT PYFLEXTRKR
 import logging
 logging.basicConfig(level=logging.INFO)
+logging.getLogger('pyflextrkr').setLevel(logging.WARNING) # turn of all of the paragraphs of red warning lines
+logging.getLogger('pyflextrkr').setLevel(logging.ERROR) # upgrade the shutting-up to 'error' level
+
+
 from pyflextrkr.idcells_reflectivity import idcells_reflectivity
 from pyflextrkr.tracksingle_driver import tracksingle_driver
 from pyflextrkr.gettracks import gettracknumbers
@@ -36,6 +40,8 @@ import gc # something to prevent memory leaks
 import warnings
 
 import time
+from datetime import date, timedelta
+import calendar
 
 import argparse # for grabbing variables values from a shell script
 
@@ -47,25 +53,16 @@ parser.add_argument('--month',    type=int)
 
 args = parser.parse_args()
 
-RadarIDno     = args.radar_id
+RadarIDno        = args.radar_id
 # CHOOSE THE DATE, ALL IN UTC
-RadarYear     = args.year
-RadarMonth    = args.month
+RadarYear        = args.year
+RadarMonth       = args.month
 # CHOOSE THE MINUTES YOU WANT TO LOOP OVER (5-MIN PERIODS) (INCLUSIVE OF START AND END TIMES)
 # Convert HHMM string back to HH:MM format
 LoopStartTime = '00:00'
 LoopEndTime   = '23:59'
 
-# find out how many days are in the user's choice of month
-OrdinaryMonthLengths = [ 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-LeapMonthLengths     = [ 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-
-if (RadarYear%4 == 0):
-    MonthLength = LeapMonthLengths
-else:
-    MonthLength = OrdinaryMonthLengths
-
-MonthLength = MonthLengths[RadarMonth - 1]
+MonthLength = calendar.monthrange(RadarYear, RadarMonth)[1]
 
 # can only be set to 5 as far as I know, since I never made another version
 TrackingVersionOption = 5
@@ -115,11 +112,12 @@ else:
     LonShift = 0.0
 
 
+
 # TRACKING
 # STEP ZERO
 # IDENTIFY OBJECTS
 
-for RadarDay in range(0,MonthLength+1):
+for RadarDay in range(1,MonthLength+1):
     
     # date choice follow-on
     # add leading zeros for strings
@@ -139,7 +137,9 @@ for RadarDay in range(0,MonthLength+1):
     
     # --- Check file exists without loading it into memory ---
     if not os.path.exists(RadarGridPath):
-        print(f'File missing for {RadarFileTimePrint}, skipping: {RadarGridPath}')
+        print(f'File missing for {RadarFileDatePrint}, skipping: {RadarGridPath}')
+        continue
+
     
     
     # Load the daily file once before the loop
@@ -199,7 +199,8 @@ for RadarDay in range(0,MonthLength+1):
     
         # --- Slice to this single timestep and write to temp file ---
         RadarGridXR_slice = RadarGridXR.sel(time=t).expand_dims('time')
-        tmp_path = f'/scratch/v46/sg3241/tmp/tmp_slice_{RadarFileTime}.nc'
+        # unique per radar, date, and time:
+        tmp_path = f'/scratch/v46/sg3241/tmp/tmp_slice_{RadarIDno}_{YYYY}{MM}{DD}_{RadarFileTime}.nc'
         RadarGridXR_slice.to_netcdf(tmp_path)
     
         # --- Config ---
@@ -268,12 +269,15 @@ for RadarDay in range(0,MonthLength+1):
 
 
 
-
-
+# --- Helper: extract timestamp from cellid filename ---
+def datetime_from_cellid(filepath):
+    basename = os.path.basename(filepath)           # cellidfile_20241205_120000.nc
+    parts    = basename.replace('.nc', '').split('_')
+    return pd.Timestamp(f"{parts[1]} {parts[2][:2]}:{parts[2][2:4]}:{parts[2][4:6]}")   
 
 # TRACKING
 # STEP ONE
-for RadarDay in range(0,MonthLength-27):
+for RadarDay in range(1,MonthLength+1):
     
     # date choice follow-on
     # add leading zeros for strings
@@ -291,17 +295,23 @@ for RadarDay in range(0,MonthLength-27):
     os.makedirs(tracking_path, exist_ok=True)
     os.makedirs(stats_path,    exist_ok=True)
     
-    # --- Get start/end times from available cellid files ---
-    cellid_files = sorted(glob.glob(os.path.join(cellid_path, 'cellidfile_*.nc')))
-    print(f"Found {len(cellid_files)} cellid files")
+
     
-    def datetime_from_cellid(filepath):
-        basename = os.path.basename(filepath)           # cellidfile_20241205_120000.nc
-        parts    = basename.replace('.nc', '').split('_')
-        return pd.Timestamp(f"{parts[1]} {parts[2][:2]}:{parts[2][2:4]}:{parts[2][4:6]}")
+    # --- Get start/end times from available cellid files ---
+    cellid_files = sorted([
+        f for f in glob.glob(os.path.join(cellid_path, 'cellidfile_*.nc'))
+        if not os.path.islink(f)
+    ])
+    
+    if len(cellid_files) == 0:
+        print(f'No cellid files found for {RadarFileDatePrint}, skipping Step One.')
+        continue
+    
+    print(f"Found {len(cellid_files)} cellid files")
     
     t_start = datetime_from_cellid(cellid_files[0])
     t_end   = datetime_from_cellid(cellid_files[-1])
+
     
     # Convert to epoch seconds (required by tracksingle_driver)
     epoch           = pd.Timestamp('1970-01-01')
@@ -393,154 +403,3 @@ for RadarDay in range(0,MonthLength-27):
     print("\n--- Step 1: tracksingle (pairwise linking) ---")
     tracksingle_driver(config)
     print("tracksingle complete.")
-
-
-# TRACKING
-# STEP ONE
-# MIDNIGHT BRIDGE
-# NOT PARALLELISED
-for RadarDay in range(0,MonthLength+1):
-    
-    # date choice follow-on
-    # add leading zeros for strings
-    YYYY = str(RadarYear).zfill(4)
-    MM = str(RadarMonth).zfill(2)
-    DD = str(RadarDay).zfill(2)
-    # write out the data in one string with and without dashes
-    RadarFileDate  = YYYY + MM + DD
-    RadarFileDatePrint = YYYY + '-' + MM + '-' + DD
-
-# --- HELPER: get the cellid files for a given date ---
-def get_cellid_files_for_date(radar_id, date_obj):
-    path = (f'/scratch/v46/sg3241/tmp/PyFLEXTRKRnetCDFs/V{TrackingVersionOption}/'
-        f'QCgrid/Radar{radar_id}/{YYYY}/{YYYY}{MM}{DD}/SingleTimes/')
-    # Exclude symlinks so previous bridge symlinks do not pollute the file list
-    files = sorted([
-        f for f in glob.glob(os.path.join(path, 'cellidfile_*.nc'))
-        if not os.path.islink(f)
-    ])
-    return files
-
-# --- HELPER: extract timestamp from cellid filename ---
-def datetime_from_cellid(filepath):
-    basename = os.path.basename(filepath)           # cellidfile_20240101_120000.nc
-    parts    = basename.replace('.nc', '').split('_')
-    return pd.Timestamp(f"{parts[1]} {parts[2][:2]}:{parts[2][2:4]}:{parts[2][4:6]}")
-
-# --- LOOP OVER CONSECUTIVE DAY PAIRS ---
-CurrentDate = BridgeStartDate
-while CurrentDate < BridgeEndDate:
-
-    NextDate = CurrentDate + timedelta(days=1)
-
-    print(f"\n--- Bridge: {CurrentDate} --> {NextDate} ---")
-
-    # Get files for each day
-    files_today    = get_cellid_files_for_date(RadarIDno, CurrentDate)
-    files_tomorrow = get_cellid_files_for_date(RadarIDno, NextDate)
-
-    if not files_today:
-        print(f"  No cellid files found for {CurrentDate}, skipping.")
-        CurrentDate += timedelta(days=1)
-        continue
-
-    if not files_tomorrow:
-        print(f"  No cellid files found for {NextDate}, skipping.")
-        CurrentDate += timedelta(days=1)
-        continue
-
-    # Grab last scan of today and first scan of tomorrow
-    last_file_today    = files_today[-1]
-    first_file_tomorrow = files_tomorrow[0]
-
-    t_last  = datetime_from_cellid(last_file_today)
-    t_first = datetime_from_cellid(first_file_tomorrow)
-
-    print(f"  Last scan today:      {t_last}  ({os.path.basename(last_file_today)})")
-    print(f"  First scan tomorrow:  {t_first} ({os.path.basename(first_file_tomorrow)})")
-
-    # Check the gap is not too large (should be ~5 min, warn if more)
-    gap_minutes = (t_first - t_last).total_seconds() / 60
-    print(f"  Gap between scans: {gap_minutes:.1f} minutes")
-    if gap_minutes > 15:
-        print(f"  WARNING: gap is larger than 15 minutes, bridge may not be meaningful.")
-
-    # --- Build a minimal config for just these two files ---
-    epoch          = pd.Timestamp('1970-01-01')
-    start_basetime = (t_last  - epoch).total_seconds()
-    end_basetime   = (t_first - epoch).total_seconds()
-    startdate_str  = t_last.strftime('%Y%m%d.%H%M%S')
-    enddate_str    = t_first.strftime('%Y%m%d.%H%M%S')
-
-    # Bridge tracking output goes into the EARLIER day's tracking folder
-    YYYY = str(CurrentDate.year).zfill(4)
-    MM   = str(CurrentDate.month).zfill(2)
-    DD   = str(CurrentDate.day).zfill(2)
-    RadarFileDate = YYYY + MM + DD
-
-    # The cellid files span two different folders, so we need a combined input path
-    # tracksingle_driver searches for files by glob in tracking_outpath,
-    # so we temporarily symlink or copy the next day's first file into today's folder
-    bridge_file_link = os.path.join(
-        os.path.dirname(last_file_today),
-        os.path.basename(first_file_tomorrow)
-    )
-
-    # Create symlink if it does not already exist
-    if not os.path.exists(bridge_file_link):
-        os.symlink(first_file_tomorrow, bridge_file_link)
-        print(f"  Symlinked: {bridge_file_link}")
-    else:
-        print(f"  Symlink already exists: {bridge_file_link}")
-
-    bridge_tracking_path = (
-        f'/scratch/v46/sg3241/tmp/PyFLEXTRKRnetCDFs/V{TrackingVersionOption}/'
-        f'QCgrid/Radar{RadarIDno}/{YYYY}/{RadarFileDate}/Tracking/Bridge/'
-    )
-    os.makedirs(bridge_tracking_path, exist_ok=True)
-
-    # --- Update existing config for this bridge ---
-    config['startdate']         = startdate_str
-    config['enddate']           = enddate_str
-    config['start_basetime']    = start_basetime
-    config['end_basetime']      = end_basetime
-    config['tracking_outpath'] = os.path.dirname(last_file_today) + '/'
-    config['stats_outpath']     = bridge_tracking_path
-    config['duration_range']    = [1, 2]
-    config['remove_shorttracks']= 0
-
-    # ASSIGN THE MIDNIGHT BRIDGE TRACKING FILES TO THE FORMER DAY
-    # THEN MOVE IT TO THE LATTER DAY ONCE IT IS CREATED
-    # Snapshot existing track files BEFORE running
-    existing_tracks = set(glob.glob(os.path.join(config['tracking_outpath'], 'track_*.nc')))
-    
-    # --- Run just Step 1 for this bridge ---
-    try:
-        print(f"  Running tracksingle for bridge...")
-        tracksingle_driver(config)
-    
-        # Find only NEW track files created during this run
-        all_tracks_after = set(glob.glob(os.path.join(config['tracking_outpath'], 'track_*.nc')))
-        new_tracks = all_tracks_after - existing_tracks
-    
-        print(f"  New track files written: {new_tracks}")
-    
-        for f in new_tracks:
-            dest = os.path.join(os.path.dirname(first_file_tomorrow), os.path.basename(f))
-            shutil.move(f, dest)
-            print(f"  Moved track file to: {dest}")
-    
-    except Exception as e:
-        import traceback
-        print(f"  FAILED: {e}")
-        traceback.print_exc()
-    finally:
-        # Remove the symlink after use so it does not pollute today's folder
-        if os.path.islink(bridge_file_link):
-            os.unlink(bridge_file_link)
-            print(f"  Cleaned up symlink: {bridge_file_link}")
-
-    CurrentDate += timedelta(days=1)
-
-
-print("\nAll bridges processed.")
