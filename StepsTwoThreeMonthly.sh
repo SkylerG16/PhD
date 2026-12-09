@@ -17,7 +17,7 @@ module use /g/data/xp65/public/modules
 module load conda/analysis3-26.10
 
 # RADAR_ID, YEAR, MONTH are passed in via qsub -v
-python3 -u /home/563/sg3241/Notebooks/PhD/MonthlyTrackStats.py \
+python3 -u /home/563/sg3241/Notebooks/PhD/StepsTwoThreeMonthly.py \
     --radar_id  $RADAR_ID  \
     --year      $YEAR      \
     --month     $MONTH

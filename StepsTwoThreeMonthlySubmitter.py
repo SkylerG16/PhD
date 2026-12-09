@@ -9,7 +9,7 @@ RadarID    = '22'
 StartYear  = 2024
 StartMonth = 1
 EndYear    = 2024
-EndMonth   = 4
+EndMonth   = 1
 
 Year  = StartYear
 Month = StartMonth
@@ -22,7 +22,7 @@ while (Year < EndYear) or (Year == EndYear and Month <= EndMonth):
         f"qsub "
         f"-N {job_name} "
         f"-v RADAR_ID={RadarID},YEAR={Year},MONTH={Month} "
-        f"/home/563/sg3241/Notebooks/PhD/MonthlyTrackStats.sh"
+        f"/home/563/sg3241/Notebooks/PhD/StepsTwoThreeMonthly.sh"
     )
 
     print(f"Submitting: {job_name}")
