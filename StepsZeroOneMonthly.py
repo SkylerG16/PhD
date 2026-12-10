@@ -64,6 +64,16 @@ LoopEndTime   = '23:59'
 
 MonthLength = calendar.monthrange(RadarYear, RadarMonth)[1]
 
+# First day of the next month (the overflow day)
+if RadarMonth == 12:
+    OverflowYear  = RadarYear + 1
+    OverflowMonth = 1
+else:
+    OverflowYear  = RadarYear
+    OverflowMonth = RadarMonth + 1
+
+OverflowDay = 1
+
 # can only be set to 5 as far as I know, since I never made another version
 TrackingVersionOption = 5
 # but hypothetically can be used to set different configurations of the tracking algorithm
@@ -116,14 +126,15 @@ else:
 # TRACKING
 # STEP ZERO
 # IDENTIFY OBJECTS
+# create a list of days for each day in the month you are dealing with and the first day of the following month for tracking purposes
+DayList = [(RadarYear, RadarMonth, d) for d in range(1, MonthLength+1)]
+DayList.append((OverflowYear, OverflowMonth, OverflowDay))
 
-for RadarDay in range(1,MonthLength+1):
-    
-    # date choice follow-on
-    # add leading zeros for strings
-    YYYY = str(RadarYear).zfill(4)
-    MM = str(RadarMonth).zfill(2)
-    DD = str(RadarDay).zfill(2)
+for (yr, mo, dy) in DayList:
+    YYYY = str(yr).zfill(4)
+    MM   = str(mo).zfill(2)
+    DD   = str(dy).zfill(2)
+
     # write out the data in one string with and without dashes
     RadarFileDate  = YYYY + MM + DD
     RadarFileDatePrint = YYYY + '-' + MM + '-' + DD
@@ -277,13 +288,11 @@ def datetime_from_cellid(filepath):
 
 # TRACKING
 # STEP ONE
-for RadarDay in range(1,MonthLength+1):
-    
-    # date choice follow-on
-    # add leading zeros for strings
-    YYYY = str(RadarYear).zfill(4)
-    MM = str(RadarMonth).zfill(2)
-    DD = str(RadarDay).zfill(2)
+for (yr, mo, dy) in DayList:
+    YYYY = str(yr).zfill(4)
+    MM   = str(mo).zfill(2)
+    DD   = str(dy).zfill(2)
+
     # write out the data in one string with and without dashes
     RadarFileDate  = YYYY + MM + DD
     RadarFileDatePrint = YYYY + '-' + MM + '-' + DD
@@ -403,3 +412,190 @@ for RadarDay in range(1,MonthLength+1):
     print("\n--- Step 1: tracksingle (pairwise linking) ---")
     tracksingle_driver(config)
     print("tracksingle complete.")
+
+
+
+# TRACKING
+# MIDNIGHT BRIDGE (STEP ONE ACROSS MIDNIGHT)
+# Bridges all consecutive day pairs from Day 1 of the chosen month
+# through to the midnight between the last day of the month and the overflow day
+# e.g. April: bridges Apr01→Apr02, Apr02→Apr03, ..., Apr30→May01 (30 bridges)
+
+# --- BASE CONFIG for bridge tracking ---
+bridge_config = {
+    'feature_type'                  : 'radar_cells',
+    'cloudid_filebase'              : 'cellidfile_',
+    'singletrack_filebase'          : 'track_',
+    'tracknumbers_filebase'         : 'tracknumbers_',
+    'trackstats_filebase'           : 'trackstats_',
+    'trackstats_sparse_filebase'    : 'trackstats_sparse_',
+    'pixeltracking_filebase'        : 'celltracks_',
+    'time_format'                   : 'yyyymodd.hhmmss',
+    'datatimeresolution'            : 5.0 / 60.0,
+    'dx'                            : 1000.0,
+    'dy'                            : 1000.0,
+    'pixel_radius'                  : 1.0,
+    'area_method'                   : 'fixed',
+    'feature_varname'               : 'feature_number',
+    'nfeature_varname'              : 'nfeatures',
+    'featuresize_varname'           : 'npix_feature',
+    'ref_varname'                   : 'dbz_comp',
+    'x_dimname'                     : 'lon',
+    'y_dimname'                     : 'lat',
+    'time_dimname'                  : 'time',
+    'timegap'                       : 0.25,
+    'othresh'                       : 0.3,
+    'nmaxlinks'                     : 10,
+    'maxnclouds'                    : 1000,
+    'fillval'                       : -9999,
+    'duration_range'                : [1, 2],
+    'duration_range_auto_update'    : True,
+    'duration_range_round_base'     : 1,
+    'remove_shorttracks'            : 0,
+    'trackstats_dense_netcdf'       : 1,
+    'match_pixel_dt_thresh'         : 60.0,
+    'tracks_dimname'                : 'tracks',
+    'times_dimname'                 : 'times',
+    'run_parallel'                  : 0,
+    'terrain_file'                  : None,
+    'rangemask_varname'             : None,
+    'startdate'                     : '',
+    'enddate'                       : '',
+    'start_basetime'                : 0,
+    'end_basetime'                  : 0,
+    'tracking_outpath'              : '',
+    'stats_outpath'                 : '',
+}
+
+# --- HELPER: get cellid files for a given date ---
+def get_cellid_files_for_date(radar_id, date_obj):
+    yyyy = str(date_obj.year).zfill(4)
+    mm   = str(date_obj.month).zfill(2)
+    dd   = str(date_obj.day).zfill(2)
+    path = (
+        f'/scratch/v46/sg3241/tmp/PyFLEXTRKRnetCDFs/V{TrackingVersionOption}/'
+        f'QCgrid/Radar{radar_id}/{yyyy}/{yyyy}{mm}{dd}/SingleTimes/'
+    )
+    return sorted([
+        f for f in glob.glob(os.path.join(path, 'cellidfile_*.nc'))
+        if not os.path.islink(f)
+    ])
+
+# --- Bridge date range ---
+# From Day 1 of the chosen month to Day 1 of the overflow month (inclusive)
+# This produces MonthLength bridges e.g. 30 for April, 31 for July
+BridgeStartDate = date(RadarYear, RadarMonth, 1)
+BridgeEndDate   = date(OverflowYear, OverflowMonth, OverflowDay)
+
+CurrentDate = BridgeStartDate
+while CurrentDate < BridgeEndDate:
+
+    NextDate = CurrentDate + timedelta(days=1)
+
+    print(f"\n--- Bridge: {CurrentDate} --> {NextDate} ---")
+
+    files_today    = get_cellid_files_for_date(RadarIDno, CurrentDate)
+    files_tomorrow = get_cellid_files_for_date(RadarIDno, NextDate)
+
+    if not files_today:
+        print(f"  No cellid files found for {CurrentDate}, skipping.")
+        CurrentDate += timedelta(days=1)
+        continue
+
+    if not files_tomorrow:
+        print(f"  No cellid files found for {NextDate}, skipping.")
+        CurrentDate += timedelta(days=1)
+        continue
+
+    last_file_today     = files_today[-1]
+    first_file_tomorrow = files_tomorrow[0]
+
+    t_last  = datetime_from_cellid(last_file_today)
+    t_first = datetime_from_cellid(first_file_tomorrow)
+
+    print(f"  Last scan today:      {t_last}  ({os.path.basename(last_file_today)})")
+    print(f"  First scan tomorrow:  {t_first} ({os.path.basename(first_file_tomorrow)})")
+
+    gap_minutes = (t_first - t_last).total_seconds() / 60
+    print(f"  Gap between scans: {gap_minutes:.1f} minutes")
+    if gap_minutes > 15:
+        print(f"  WARNING: gap is larger than 15 minutes, bridge may not be meaningful.")
+
+    epoch          = pd.Timestamp('1970-01-01')
+    start_basetime = (t_last  - epoch).total_seconds()
+    end_basetime   = (t_first - epoch).total_seconds()
+    startdate_str  = t_last.strftime('%Y%m%d.%H%M%S')
+    enddate_str    = t_first.strftime('%Y%m%d.%H%M%S')
+
+    YYYY = str(CurrentDate.year).zfill(4)
+    MM   = str(CurrentDate.month).zfill(2)
+    DD   = str(CurrentDate.day).zfill(2)
+    RadarFileDate = YYYY + MM + DD
+
+    bridge_file_link = os.path.join(
+        os.path.dirname(last_file_today),
+        os.path.basename(first_file_tomorrow)
+    )
+
+    if not os.path.exists(bridge_file_link):
+        os.symlink(first_file_tomorrow, bridge_file_link)
+        print(f"  Symlinked: {bridge_file_link}")
+    else:
+        print(f"  Symlink already exists: {bridge_file_link}")
+
+    bridge_tracking_path = (
+        f'/scratch/v46/sg3241/tmp/PyFLEXTRKRnetCDFs/V{TrackingVersionOption}/'
+        f'QCgrid/Radar{RadarIDno}/{YYYY}/{RadarFileDate}/Tracking/Bridge/'
+    )
+    os.makedirs(bridge_tracking_path, exist_ok=True)
+
+    bridge_config['startdate']          = startdate_str
+    bridge_config['enddate']            = enddate_str
+    bridge_config['start_basetime']     = start_basetime
+    bridge_config['end_basetime']       = end_basetime
+    bridge_config['tracking_outpath']   = os.path.dirname(last_file_today) + '/'
+    bridge_config['stats_outpath']      = bridge_tracking_path
+    bridge_config['duration_range']     = [1, 2]
+    bridge_config['remove_shorttracks'] = 0
+    
+    # --- Skip if bridge track file already exists in tomorrow's folder ---
+    expected_bridge_track = os.path.join(
+        os.path.dirname(first_file_tomorrow),
+        f'track_{startdate_str[:8]}_{startdate_str[9:]}.nc'
+    )
+
+    if os.path.exists(expected_bridge_track):
+        print(f"  Bridge track already exists, skipping: {os.path.basename(expected_bridge_track)}")
+        if os.path.islink(bridge_file_link):
+            os.unlink(bridge_file_link)
+        CurrentDate += timedelta(days=1)
+        continue
+
+    existing_tracks = set(glob.glob(os.path.join(bridge_config['tracking_outpath'], 'track_*.nc')))
+
+    try:
+
+        print(f"  Running tracksingle for bridge...")
+        tracksingle_driver(bridge_config)
+
+        all_tracks_after = set(glob.glob(os.path.join(bridge_config['tracking_outpath'], 'track_*.nc')))
+        new_tracks = all_tracks_after - existing_tracks
+
+        print(f"  New track files written: {new_tracks}")
+
+        for f in new_tracks:
+            dest = os.path.join(os.path.dirname(first_file_tomorrow), os.path.basename(f))
+            shutil.move(f, dest)
+            print(f"  Moved track file to: {dest}")
+
+    except Exception as e:
+        print(f"  FAILED: {e}")
+        traceback.print_exc()
+    finally:
+        if os.path.islink(bridge_file_link):
+            os.unlink(bridge_file_link)
+            print(f"  Cleaned up symlink: {bridge_file_link}")
+
+    CurrentDate += timedelta(days=1)
+
+print("\nAll bridges processed.")

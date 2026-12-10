@@ -366,3 +366,18 @@ os.rename(trimmed_outfile, sparse_file)
 print(f"Replaced original sparse file with trimmed version.")
 
 print(f"\nAll done. Final output: {sparse_file}")
+
+# =============================================================================
+# DELETE TRACKNUMBERS AND DENSE TRACKSTATS — KEEP ONLY SPARSE
+# =============================================================================
+print(f"\nCleaning up tracknumbers and dense trackstats files...")
+
+for f in glob.glob(os.path.join(StatsPath, 'tracknumbers_*.nc')):
+    os.remove(f)
+    print(f"  Deleted: {os.path.basename(f)}")
+
+for f in glob.glob(os.path.join(StatsPath, 'trackstats_2*.nc')):
+    os.remove(f)
+    print(f"  Deleted: {os.path.basename(f)}")
+
+print("Cleanup complete. Only sparse trackstats file retained.")

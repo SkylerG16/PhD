@@ -10,7 +10,7 @@ import subprocess
 from datetime import date
 
 # --- USER SETTINGS ---
-RadarID = '22'
+RadarID = '66'
 
 # Start and end months (inclusive)
 StartYear  = 2024
