@@ -5,11 +5,11 @@
 import subprocess
 from datetime import date
 
-RadarID    = '19'
+RadarID    = '22'
 StartYear  = 2024
-StartMonth = 1
+StartMonth = 3
 EndYear    = 2024
-EndMonth   = 2
+EndMonth   = 4
 
 Year  = StartYear
 Month = StartMonth
